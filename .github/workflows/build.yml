@@ -1,0 +1,84 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  APP_NAME: Antra
+  APP_ORG: com.antra
+  APP_ID: com.antra.app
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter create --platforms=android --project-name antra --org "$APP_ORG" .
+      - run: rm -f test/widget_test.dart analysis_options.yaml
+      - run: sed -i "s/android:label=\"antra\"/android:label=\"$APP_NAME\"/" android/app/src/main/AndroidManifest.xml
+      - name: Configure Android permissions and queries
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<queries><intent><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent><intent><action android:name="android.intent.action.VIEW"/><data android:scheme="geo"/></intent></queries>\n    <uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/><uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/><uses-permission android:name="android.permission.WAKE_LOCK"/><uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application android:allowBackup="false"#' $M
+          grep -q android.permission.INTERNET $M
+          grep -q android.intent.action.VIEW $M
+      - name: Apply custom Antra icon and dark splash screen
+        run: |
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            mkdir -p "android/app/src/main/res/mipmap-$d"
+            cp "assets/icon/ic_launcher_$d.png" "android/app/src/main/res/mipmap-$d/ic_launcher.png"
+          done
+          mkdir -p android/app/src/main/res/drawable android/app/src/main/res/values
+          cp assets/icon/splash_logo.png android/app/src/main/res/drawable/splash_logo.png
+          cat > android/app/src/main/res/drawable/launch_background.xml << 'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item android:drawable="@android:color/black" />
+              <item>
+                  <bitmap
+                      android:gravity="center"
+                      android:src="@drawable/splash_logo" />
+              </item>
+          </layer-list>
+          XML
+          if [ -f android/app/src/main/res/drawable-v21/launch_background.xml ]; then
+            cp android/app/src/main/res/drawable/launch_background.xml android/app/src/main/res/drawable-v21/launch_background.xml
+          fi
+      - run: |
+          echo 'subprojects { tasks.matching { it.name.startsWith("lintVital") }.configureEach { enabled = false } }' >> android/build.gradle.kts
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+      - run: flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }} --dart-define=APP_ID=$APP_ID
+      - name: Sign APK (optional)
+        env:
+          KEY: ${{ secrets.SIGNING_KEY_B64 }}
+          CERT: ${{ secrets.SIGNING_CERT_B64 }}
+        run: |
+          SRC="build/app/outputs/flutter-apk/app-release.apk"
+          if [ -n "$KEY" ] && [ -n "$CERT" ]; then
+            echo "$KEY" | base64 -d > "$RUNNER_TEMP/key.pk8"
+            echo "$CERT" | base64 -d > "$RUNNER_TEMP/cert.pem"
+            TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+            "$TOOLS/apksigner" sign --key "$RUNNER_TEMP/key.pk8" --cert "$RUNNER_TEMP/cert.pem" --out antra.apk "$SRC"
+            "$TOOLS/apksigner" verify --print-certs antra.apk
+            rm -f "$RUNNER_TEMP/key.pk8" "$RUNNER_TEMP/cert.pem"
+            echo "Signed with custom release key."
+          else
+            cp "$SRC" antra.apk
+            echo "No signing secrets configured; uploaded default release-signed APK."
+          fi
+          ls -lh antra.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: antra-apk
+          path: antra.apk

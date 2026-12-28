@@ -1,0 +1,31 @@
+# Build & tooling
+build/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+coverage/
+*.iml
+.idea/
+.vscode/
+.DS_Store
+
+# Generated platform folders (created in CI or locally via flutter create)
+android/
+ios/
+web/
+macos/
+linux/
+windows/
+
+# Artifacts & secrets — never commit these
+*.apk
+*.aab
+*.jks
+*.keystore
+*.pk8
+*.p12
+*.pem
+key.properties
+.env
+.env.*
